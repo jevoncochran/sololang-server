@@ -1,0 +1,253 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Enums ----------
+
+enum ProficiencyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum PartOfSpeech {
+  NOUN
+  VERB
+  ADJECTIVE
+  ADVERB
+  PRONOUN
+  PREPOSITION
+  CONJUNCTION
+  PHRASE
+  OTHER
+}
+
+enum Difficulty {
+  RED
+  YELLOW
+  GREEN
+}
+
+enum PracticeSessionRequestType {
+  ALL
+  GREEN
+  YELLOW
+  RED
+  GREEN_AND_YELLOW
+  YELLOW_AND_RED
+  CATEGORY
+  PART_OF_SPEECH
+  NOT_RECENTLY_REVIEWED
+  RECENTLY_ADDED
+  CUSTOM_SELECTION
+}
+
+enum PracticeSessionStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum ExerciseType {
+  MULTIPLE_CHOICE
+  TRANSLATION
+  FILL_IN_BLANK
+  MATCHING
+  FLASHCARD
+  SENTENCE_CONSTRUCTION
+  OPEN_ENDED_WRITING
+}
+
+enum MistakeType {
+  GRAMMAR
+  VOCABULARY_RECALL
+  SPELLING
+  OTHER
+}
+
+// ---------- Identity & account models ----------
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  profile             Profile?
+  languageEnrollments LanguageEnrollment[]
+  categories          Category[]
+}
+
+model Profile {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  firstName        String
+  lastName         String
+  avatarUrl        String?
+  nativeLanguageId String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nativeLanguage Language @relation(fields: [nativeLanguageId], references: [id])
+}
+
+// ---------- Language models ----------
+
+model Language {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  nativeName       String?
+  isRtl            Boolean  @default(false)
+  parentLanguageId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  parentLanguage      Language?            @relation("LanguageDialects", fields: [parentLanguageId], references: [id])
+  dialects            Language[]           @relation("LanguageDialects")
+  profiles            Profile[]
+  languageEnrollments LanguageEnrollment[]
+}
+
+model LanguageEnrollment {
+  id               String           @id @default(uuid())
+  userId           String
+  languageId       String
+  proficiencyLevel ProficiencyLevel
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  language         Language          @relation(fields: [languageId], references: [id])
+  vocabularyItems  VocabularyItem[]
+  practiceSessions PracticeSession[]
+
+  @@unique([userId, languageId])
+}
+
+// ---------- Vocabulary models ----------
+
+model Category {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user             User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabularyItems  VocabularyItemCategory[]
+  practiceSessions PracticeSession[]
+}
+
+model VocabularyItem {
+  id                   String       @id @default(uuid())
+  languageEnrollmentId String
+  targetTerm           String
+  nativeTerm           String
+  transliteration      String?
+  partOfSpeech         PartOfSpeech
+  difficulty           Difficulty
+  notes                String?
+  exampleSentence      String?
+  lastPracticedAt      DateTime?
+  correctCount         Int          @default(0)
+  incorrectCount       Int          @default(0)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  languageEnrollment LanguageEnrollment       @relation(fields: [languageEnrollmentId], references: [id], onDelete: Cascade)
+  categories         VocabularyItemCategory[]
+  exercises          ExerciseVocabularyItem[]
+  practiceAttempts   PracticeAttempt[]
+}
+
+model VocabularyItemCategory {
+  vocabularyItemId String
+  categoryId       String
+
+  vocabularyItem VocabularyItem @relation(fields: [vocabularyItemId], references: [id], onDelete: Cascade)
+  category       Category       @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([vocabularyItemId, categoryId])
+}
+
+// ---------- Practice models ----------
+
+model PracticeSession {
+  id                   String                     @id @default(uuid())
+  languageEnrollmentId String
+  requestType          PracticeSessionRequestType
+  categoryId           String?
+  partOfSpeech         PartOfSpeech?
+  status               PracticeSessionStatus      @default(IN_PROGRESS)
+  createdAt            DateTime                   @default(now())
+  completedAt          DateTime?
+  updatedAt            DateTime                   @updatedAt
+
+  languageEnrollment LanguageEnrollment        @relation(fields: [languageEnrollmentId], references: [id], onDelete: Cascade)
+  category           Category?                 @relation(fields: [categoryId], references: [id])
+  exercises          PracticeSessionExercise[]
+  practiceAttempts   PracticeAttempt[]
+}
+
+model Exercise {
+  id                 String       @id @default(uuid())
+  exerciseType       ExerciseType
+  content            Json
+  flaggedAsIncorrect Boolean      @default(false)
+  flagNotes          String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  vocabularyItems  ExerciseVocabularyItem[]
+  practiceSessions PracticeSessionExercise[]
+  practiceAttempts PracticeAttempt[]
+}
+
+model ExerciseVocabularyItem {
+  exerciseId       String
+  vocabularyItemId String
+
+  exercise       Exercise       @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  vocabularyItem VocabularyItem @relation(fields: [vocabularyItemId], references: [id], onDelete: Cascade)
+
+  @@id([exerciseId, vocabularyItemId])
+}
+
+model PracticeSessionExercise {
+  practiceSessionId String
+  exerciseId        String
+  order             Int
+
+  practiceSession PracticeSession @relation(fields: [practiceSessionId], references: [id], onDelete: Cascade)
+  exercise        Exercise        @relation(fields: [exerciseId], references: [id])
+
+  @@id([practiceSessionId, exerciseId])
+}
+
+model PracticeAttempt {
+  id                String       @id @default(uuid())
+  practiceSessionId String
+  exerciseId        String
+  vocabularyItemId  String
+  userAnswer        String
+  expectedAnswer    String?
+  isCorrect         Boolean
+  result            Json?
+  feedback          String?
+  mistakeType       MistakeType?
+  createdAt         DateTime     @default(now())
+
+  practiceSession PracticeSession @relation(fields: [practiceSessionId], references: [id])
+  exercise        Exercise        @relation(fields: [exerciseId], references: [id])
+  vocabularyItem  VocabularyItem  @relation(fields: [vocabularyItemId], references: [id])
+}
