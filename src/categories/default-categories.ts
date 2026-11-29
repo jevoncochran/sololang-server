@@ -1,3 +1,5 @@
+import { normalizeCategoryName } from './category-name';
+
 const DEFAULT_CATEGORY_KEYS = [
   'FOOD',
   'CLOTHING',
@@ -10,7 +12,10 @@ const DEFAULT_CATEGORY_KEYS = [
   'FAMILY',
 ] as const;
 
-const DEFAULT_CATEGORY_TRANSLATIONS: Record<string, Record<(typeof DEFAULT_CATEGORY_KEYS)[number], string>> = {
+const DEFAULT_CATEGORY_TRANSLATIONS: Record<
+  string,
+  Record<(typeof DEFAULT_CATEGORY_KEYS)[number], string>
+> = {
   en: {
     FOOD: 'Food',
     CLOTHING: 'Clothing',
@@ -36,6 +41,10 @@ const DEFAULT_CATEGORY_TRANSLATIONS: Record<string, Record<(typeof DEFAULT_CATEG
 };
 
 export function getDefaultCategoryNames(nativeLanguageCode: string): string[] {
-  const translations = DEFAULT_CATEGORY_TRANSLATIONS[nativeLanguageCode] ?? DEFAULT_CATEGORY_TRANSLATIONS.en;
-  return DEFAULT_CATEGORY_KEYS.map((key) => translations[key]);
+  const translations =
+    DEFAULT_CATEGORY_TRANSLATIONS[nativeLanguageCode] ??
+    DEFAULT_CATEGORY_TRANSLATIONS.en;
+  return DEFAULT_CATEGORY_KEYS.map((key) =>
+    normalizeCategoryName(translations[key]),
+  );
 }

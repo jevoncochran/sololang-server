@@ -1,5 +1,13 @@
-import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
-import { Difficulty, PartOfSpeech } from '../../../generated/prisma/enums';
+import {
+  IsArray,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
+import { PartOfSpeech, VocabularyItemSource } from '../../../generated/prisma/enums';
 
 export class CreateVocabularyItemDto {
   @IsUUID()
@@ -29,11 +37,20 @@ export class CreateVocabularyItemDto {
   exampleSentence?: string;
 
   @IsOptional()
+  @IsString()
+  exampleTranslation?: string;
+
+  @IsOptional()
+  @IsEnum(VocabularyItemSource)
+  source?: VocabularyItemSource;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  promptVersion?: string;
+
+  @IsOptional()
   @IsArray()
   @IsUUID('4', { each: true })
   categoryIds?: string[];
-
-  @IsOptional()
-  @IsEnum(Difficulty)
-  difficulty?: Difficulty;
 }

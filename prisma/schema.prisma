@@ -30,10 +30,11 @@ enum PartOfSpeech {
   OTHER
 }
 
-enum Difficulty {
-  RED
-  YELLOW
-  GREEN
+// How a vocabulary item was added.
+enum VocabularyItemSource {
+  MANUAL
+  IMPORT
+  PHOTO
 }
 
 enum PracticeSessionRequestType {
@@ -149,20 +150,27 @@ model Category {
 }
 
 model VocabularyItem {
-  id                   String       @id @default(uuid())
+  id                   String               @id @default(uuid())
   languageEnrollmentId String
   targetTerm           String
   nativeTerm           String
   transliteration      String?
   partOfSpeech         PartOfSpeech
-  difficulty           Difficulty
+  // 0.0 = never gets it right, 1.0 = always gets it right. Updated from practice attempts.
+  proficiency          Float                @default(0)
   notes                String?
   exampleSentence      String?
+  // The example sentence translated into the learner's native language.
+  exampleTranslation   String?
+  // Where the item came from. promptVersion is set for AI-generated items (photo imports) so we
+  // can tell which prompt produced them.
+  source               VocabularyItemSource @default(MANUAL)
+  promptVersion        String?
   lastPracticedAt      DateTime?
-  correctCount         Int          @default(0)
-  incorrectCount       Int          @default(0)
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
+  correctCount         Int                  @default(0)
+  incorrectCount       Int                  @default(0)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
   languageEnrollment LanguageEnrollment       @relation(fields: [languageEnrollmentId], references: [id], onDelete: Cascade)
   categories         VocabularyItemCategory[]
