@@ -237,7 +237,7 @@ model PracticeSessionExercise {
   order             Int
 
   practiceSession PracticeSession @relation(fields: [practiceSessionId], references: [id], onDelete: Cascade)
-  exercise        Exercise        @relation(fields: [exerciseId], references: [id])
+  exercise        Exercise        @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
 
   @@id([practiceSessionId, exerciseId])
 }
@@ -255,7 +255,7 @@ model PracticeAttempt {
   mistakeType       MistakeType?
   createdAt         DateTime     @default(now())
 
-  practiceSession PracticeSession @relation(fields: [practiceSessionId], references: [id])
-  exercise        Exercise        @relation(fields: [exerciseId], references: [id])
-  vocabularyItem  VocabularyItem  @relation(fields: [vocabularyItemId], references: [id])
+  practiceSession PracticeSession @relation(fields: [practiceSessionId], references: [id], onDelete: Cascade)
+  exercise        Exercise        @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  vocabularyItem  VocabularyItem  @relation(fields: [vocabularyItemId], references: [id], onDelete: Cascade)
 }

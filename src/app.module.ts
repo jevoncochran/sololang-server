@@ -8,6 +8,7 @@ import { LanguagesModule } from './languages/languages.module';
 import { LanguageEnrollmentsModule } from './language-enrollments/language-enrollments.module';
 import { CategoriesModule } from './categories/categories.module';
 import { VocabularyItemsModule } from './vocabulary-items/vocabulary-items.module';
+import { PracticeModule } from './practice/practice.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { VocabularyItemsModule } from './vocabulary-items/vocabulary-items.modul
     LanguageEnrollmentsModule,
     CategoriesModule,
     VocabularyItemsModule,
+    PracticeModule,
   ],
   controllers: [AppController],
   providers: [AppService],

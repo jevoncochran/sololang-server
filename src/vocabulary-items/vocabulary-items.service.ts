@@ -5,13 +5,19 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { AiServiceClient } from '../ai-service/ai-service.client';
+import { PartOfSpeech } from '../../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkCreateVocabularyItemsDto } from './dto/bulk-create-vocabulary-items.dto';
 import { CreateVocabularyItemDto } from './dto/create-vocabulary-item.dto';
 import { ImportFromPhotoDto } from './dto/import-from-photo.dto';
 import { VocabularyItemsQueryDto } from './dto/vocabulary-items-query.dto';
 import { normalizeTerm } from './normalize-term';
-import { ALLOWED_PHOTO_TYPES, PhotoImportRateLimiter, UploadedPhoto } from './photo-import';
+import { normalizeTermCase } from './normalize-term-case';
+import {
+  ALLOWED_PHOTO_TYPES,
+  PhotoImportRateLimiter,
+  UploadedPhoto,
+} from './photo-import';
 import { proficiencyFilter } from './proficiency';
 import { normalizeCategoryName } from '../categories/category-name';
 
@@ -27,17 +33,59 @@ export class VocabularyItemsService {
     private readonly photoImportRateLimiter: PhotoImportRateLimiter,
   ) {}
 
-  private async assertEnrollmentOwnership(userId: string, languageEnrollmentId: string) {
+  // Checks the enrollment is the user's, and returns its two languages: how a word is
+  // capitalized depends on the language it is written in.
+  private async assertEnrollmentOwnership(
+    userId: string,
+    languageEnrollmentId: string,
+  ) {
     const enrollment = await this.prisma.languageEnrollment.findUnique({
       where: { id: languageEnrollmentId },
+      include: {
+        language: true,
+        user: { include: { profile: { include: { nativeLanguage: true } } } },
+      },
     });
 
     if (!enrollment || enrollment.userId !== userId) {
       throw new NotFoundException('Language enrollment not found');
     }
+    return {
+      targetLanguageCode: enrollment.language?.code ?? '',
+      nativeLanguageCode: enrollment.user?.profile?.nativeLanguage?.code ?? '',
+    };
   }
 
-  private async assertCategoriesOwnership(userId: string, categoryIds: string[]) {
+  // The word and its meaning as they are saved: lowercase for a word, a capital first letter for
+  // an expression (see normalizeTermCase).
+  private normalizeTerms(
+    terms: {
+      targetTerm: string;
+      nativeTerm: string;
+      partOfSpeech: PartOfSpeech;
+    },
+    languages: { targetLanguageCode: string; nativeLanguageCode: string },
+  ) {
+    const targetTerm = normalizeTermCase(terms.targetTerm, {
+      languageCode: languages.targetLanguageCode,
+      partOfSpeech: terms.partOfSpeech,
+    });
+    const nativeTerm = normalizeTermCase(terms.nativeTerm, {
+      languageCode: languages.nativeLanguageCode,
+      partOfSpeech: terms.partOfSpeech,
+    });
+    if (!targetTerm || !nativeTerm) {
+      throw new BadRequestException(
+        'A word needs both the word itself and its meaning.',
+      );
+    }
+    return { targetTerm, nativeTerm };
+  }
+
+  private async assertCategoriesOwnership(
+    userId: string,
+    categoryIds: string[],
+  ) {
     const ownedCount = await this.prisma.category.count({
       where: { id: { in: categoryIds }, userId },
     });
@@ -48,7 +96,11 @@ export class VocabularyItemsService {
   }
 
   async create(userId: string, dto: CreateVocabularyItemDto) {
-    await this.assertEnrollmentOwnership(userId, dto.languageEnrollmentId);
+    const languages = await this.assertEnrollmentOwnership(
+      userId,
+      dto.languageEnrollmentId,
+    );
+    const terms = this.normalizeTerms(dto, languages);
     if (dto.categoryIds?.length) {
       await this.assertCategoriesOwnership(userId, dto.categoryIds);
     }
@@ -57,8 +109,8 @@ export class VocabularyItemsService {
       const created = await tx.vocabularyItem.create({
         data: {
           languageEnrollmentId: dto.languageEnrollmentId,
-          targetTerm: dto.targetTerm,
-          nativeTerm: dto.nativeTerm,
+          targetTerm: terms.targetTerm,
+          nativeTerm: terms.nativeTerm,
           partOfSpeech: dto.partOfSpeech,
           transliteration: dto.transliteration,
           notes: dto.notes,
@@ -88,7 +140,10 @@ export class VocabularyItemsService {
   }
 
   async createBulk(userId: string, dto: BulkCreateVocabularyItemsDto) {
-    await this.assertEnrollmentOwnership(userId, dto.languageEnrollmentId);
+    const languages = await this.assertEnrollmentOwnership(
+      userId,
+      dto.languageEnrollmentId,
+    );
 
     const allCategoryNames = new Set<string>();
     for (const item of dto.items) {
@@ -100,13 +155,17 @@ export class VocabularyItemsService {
       }
     }
 
-    const existingCategories = await this.prisma.category.findMany({ where: { userId } });
+    const existingCategories = await this.prisma.category.findMany({
+      where: { userId },
+    });
     const nameToId = new Map<string, string>();
     for (const category of existingCategories) {
       nameToId.set(normalizeCategoryName(category.name), category.id);
     }
 
-    const namesToCreate = [...allCategoryNames].filter((name) => !nameToId.has(name));
+    const namesToCreate = [...allCategoryNames].filter(
+      (name) => !nameToId.has(name),
+    );
     if (namesToCreate.length) {
       await this.prisma.category.createMany({
         data: namesToCreate.map((name) => ({ userId, name })),
@@ -129,12 +188,14 @@ export class VocabularyItemsService {
           .map((name) => nameToId.get(normalizeCategoryName(name)))
           .filter((id): id is string => !!id);
 
+        const terms = this.normalizeTerms(item, languages);
+
         await this.prisma.$transaction(async (tx) => {
           const vocabularyItem = await tx.vocabularyItem.create({
             data: {
               languageEnrollmentId: dto.languageEnrollmentId,
-              targetTerm: item.targetTerm,
-              nativeTerm: item.nativeTerm,
+              targetTerm: terms.targetTerm,
+              nativeTerm: terms.nativeTerm,
               partOfSpeech: item.partOfSpeech,
               transliteration: item.transliteration,
               notes: item.notes,
@@ -157,7 +218,10 @@ export class VocabularyItemsService {
 
         created += 1;
       } catch (error) {
-        errors.push({ row: i, message: error instanceof Error ? error.message : 'Unknown error' });
+        errors.push({
+          row: i,
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
       }
     }
 
@@ -169,12 +233,18 @@ export class VocabularyItemsService {
    * Nothing is saved here: the photo is passed on and discarded, and the learner saves what they
    * confirm through the bulk endpoint.
    */
-  async importFromPhoto(userId: string, dto: ImportFromPhotoDto, photo: UploadedPhoto | undefined) {
+  async importFromPhoto(
+    userId: string,
+    dto: ImportFromPhotoDto,
+    photo: UploadedPhoto | undefined,
+  ) {
     if (!photo) {
       throw new BadRequestException('Attach a photo in the "image" field.');
     }
     if (!ALLOWED_PHOTO_TYPES.has(photo.mimetype)) {
-      throw new UnsupportedMediaTypeException('Use a JPEG, PNG, WEBP or GIF photo.');
+      throw new UnsupportedMediaTypeException(
+        'Use a JPEG, PNG, WEBP or GIF photo.',
+      );
     }
 
     const enrollment = await this.prisma.languageEnrollment.findUnique({
@@ -189,7 +259,9 @@ export class VocabularyItemsService {
     }
     const nativeLanguage = enrollment.user.profile?.nativeLanguage;
     if (!nativeLanguage) {
-      throw new BadRequestException('Set your native language before importing from a photo.');
+      throw new BadRequestException(
+        'Set your native language before importing from a photo.',
+      );
     }
 
     // Checked last, so requests that were going to fail anyway don't use up the allowance.
@@ -215,7 +287,11 @@ export class VocabularyItemsService {
     ]);
 
     const result = await this.aiService.extractVocabulary({
-      image: { buffer: photo.buffer, mimeType: photo.mimetype, filename: photo.originalname },
+      image: {
+        buffer: photo.buffer,
+        mimeType: photo.mimetype,
+        filename: photo.originalname,
+      },
       targetLanguage: enrollment.language.code,
       nativeLanguage: nativeLanguage.code,
       categories,
@@ -262,7 +338,9 @@ export class VocabularyItemsService {
         ...(query.proficiencyBand && {
           proficiency: proficiencyFilter(query.proficiencyBand),
         }),
-        ...(query.categoryId && { categories: { some: { categoryId: query.categoryId } } }),
+        ...(query.categoryId && {
+          categories: { some: { categoryId: query.categoryId } },
+        }),
         ...(query.search && {
           OR: [
             { targetTerm: { contains: query.search, mode: 'insensitive' } },
