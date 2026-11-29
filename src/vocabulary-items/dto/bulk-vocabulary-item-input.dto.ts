@@ -1,5 +1,5 @@
-import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
-import { Difficulty, PartOfSpeech } from '../../../generated/prisma/enums';
+import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { PartOfSpeech, VocabularyItemSource } from '../../../generated/prisma/enums';
 
 export class BulkVocabularyItemInputDto {
   @IsString()
@@ -26,8 +26,17 @@ export class BulkVocabularyItemInputDto {
   exampleSentence?: string;
 
   @IsOptional()
-  @IsEnum(Difficulty)
-  difficulty?: Difficulty;
+  @IsString()
+  exampleTranslation?: string;
+
+  @IsOptional()
+  @IsEnum(VocabularyItemSource)
+  source?: VocabularyItemSource;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  promptVersion?: string;
 
   @IsOptional()
   @IsArray()

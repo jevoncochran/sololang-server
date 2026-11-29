@@ -1,5 +1,6 @@
-import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
-import { Difficulty, PartOfSpeech } from '../../../generated/prisma/enums';
+import { IsEnum, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
+import { PartOfSpeech } from '../../../generated/prisma/enums';
+import { PROFICIENCY_BANDS, ProficiencyBand } from '../proficiency';
 
 export class VocabularyItemsQueryDto {
   @IsUUID()
@@ -14,8 +15,8 @@ export class VocabularyItemsQueryDto {
   partOfSpeech?: PartOfSpeech;
 
   @IsOptional()
-  @IsEnum(Difficulty)
-  difficulty?: Difficulty;
+  @IsIn(PROFICIENCY_BANDS)
+  proficiencyBand?: ProficiencyBand;
 
   @IsOptional()
   @IsUUID()

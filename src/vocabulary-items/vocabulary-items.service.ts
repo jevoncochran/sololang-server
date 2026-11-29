@@ -1,15 +1,31 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Difficulty } from '../../generated/prisma/enums';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  UnsupportedMediaTypeException,
+} from '@nestjs/common';
+import { AiServiceClient } from '../ai-service/ai-service.client';
 import { PrismaService } from '../prisma/prisma.service';
 import { BulkCreateVocabularyItemsDto } from './dto/bulk-create-vocabulary-items.dto';
 import { CreateVocabularyItemDto } from './dto/create-vocabulary-item.dto';
+import { ImportFromPhotoDto } from './dto/import-from-photo.dto';
 import { VocabularyItemsQueryDto } from './dto/vocabulary-items-query.dto';
+import { normalizeTerm } from './normalize-term';
+import { ALLOWED_PHOTO_TYPES, PhotoImportRateLimiter, UploadedPhoto } from './photo-import';
+import { proficiencyFilter } from './proficiency';
+import { normalizeCategoryName } from '../categories/category-name';
 
 const SEARCH_RESULT_LIMIT = 10;
+// The AI service accepts at most this many categories with a request.
+const MAX_CATEGORIES_SENT_TO_AI = 200;
 
 @Injectable()
 export class VocabularyItemsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly aiService: AiServiceClient,
+    private readonly photoImportRateLimiter: PhotoImportRateLimiter,
+  ) {}
 
   private async assertEnrollmentOwnership(userId: string, languageEnrollmentId: string) {
     const enrollment = await this.prisma.languageEnrollment.findUnique({
@@ -47,7 +63,9 @@ export class VocabularyItemsService {
           transliteration: dto.transliteration,
           notes: dto.notes,
           exampleSentence: dto.exampleSentence,
-          difficulty: dto.difficulty ?? Difficulty.RED,
+          exampleTranslation: dto.exampleTranslation,
+          source: dto.source,
+          promptVersion: dto.promptVersion,
         },
       });
 
@@ -74,9 +92,10 @@ export class VocabularyItemsService {
 
     const allCategoryNames = new Set<string>();
     for (const item of dto.items) {
-      for (const name of item.categoryNames ?? []) {
-        if (name.trim()) {
-          allCategoryNames.add(name.trim());
+      for (const rawName of item.categoryNames ?? []) {
+        const name = normalizeCategoryName(rawName);
+        if (name) {
+          allCategoryNames.add(name);
         }
       }
     }
@@ -84,10 +103,10 @@ export class VocabularyItemsService {
     const existingCategories = await this.prisma.category.findMany({ where: { userId } });
     const nameToId = new Map<string, string>();
     for (const category of existingCategories) {
-      nameToId.set(category.name.toLowerCase(), category.id);
+      nameToId.set(normalizeCategoryName(category.name), category.id);
     }
 
-    const namesToCreate = [...allCategoryNames].filter((name) => !nameToId.has(name.toLowerCase()));
+    const namesToCreate = [...allCategoryNames].filter((name) => !nameToId.has(name));
     if (namesToCreate.length) {
       await this.prisma.category.createMany({
         data: namesToCreate.map((name) => ({ userId, name })),
@@ -96,7 +115,7 @@ export class VocabularyItemsService {
         where: { userId, name: { in: namesToCreate } },
       });
       for (const category of newlyCreated) {
-        nameToId.set(category.name.toLowerCase(), category.id);
+        nameToId.set(normalizeCategoryName(category.name), category.id);
       }
     }
 
@@ -107,7 +126,7 @@ export class VocabularyItemsService {
       const item = dto.items[i];
       try {
         const categoryIds = (item.categoryNames ?? [])
-          .map((name) => nameToId.get(name.trim().toLowerCase()))
+          .map((name) => nameToId.get(normalizeCategoryName(name)))
           .filter((id): id is string => !!id);
 
         await this.prisma.$transaction(async (tx) => {
@@ -120,7 +139,9 @@ export class VocabularyItemsService {
               transliteration: item.transliteration,
               notes: item.notes,
               exampleSentence: item.exampleSentence,
-              difficulty: item.difficulty ?? Difficulty.RED,
+              exampleTranslation: item.exampleTranslation,
+              source: item.source,
+              promptVersion: item.promptVersion,
             },
           });
 
@@ -143,6 +164,91 @@ export class VocabularyItemsService {
     return { created, skipped: errors.length, errors };
   }
 
+  /**
+   * Reads a photo of a vocabulary list and returns candidate items for the learner to review.
+   * Nothing is saved here: the photo is passed on and discarded, and the learner saves what they
+   * confirm through the bulk endpoint.
+   */
+  async importFromPhoto(userId: string, dto: ImportFromPhotoDto, photo: UploadedPhoto | undefined) {
+    if (!photo) {
+      throw new BadRequestException('Attach a photo in the "image" field.');
+    }
+    if (!ALLOWED_PHOTO_TYPES.has(photo.mimetype)) {
+      throw new UnsupportedMediaTypeException('Use a JPEG, PNG, WEBP or GIF photo.');
+    }
+
+    const enrollment = await this.prisma.languageEnrollment.findUnique({
+      where: { id: dto.languageEnrollmentId },
+      include: {
+        language: true,
+        user: { include: { profile: { include: { nativeLanguage: true } } } },
+      },
+    });
+    if (!enrollment || enrollment.userId !== userId) {
+      throw new NotFoundException('Language enrollment not found');
+    }
+    const nativeLanguage = enrollment.user.profile?.nativeLanguage;
+    if (!nativeLanguage) {
+      throw new BadRequestException('Set your native language before importing from a photo.');
+    }
+
+    // Checked last, so requests that were going to fail anyway don't use up the allowance.
+    this.photoImportRateLimiter.consume(userId);
+
+    const [categories, existingItems] = await Promise.all([
+      this.prisma.category.findMany({
+        where: { userId },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+        take: MAX_CATEGORIES_SENT_TO_AI,
+      }),
+      this.prisma.vocabularyItem.findMany({
+        where: { languageEnrollmentId: dto.languageEnrollmentId },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          targetTerm: true,
+          nativeTerm: true,
+          categories: { select: { category: { select: { name: true } } } },
+        },
+      }),
+    ]);
+
+    const result = await this.aiService.extractVocabulary({
+      image: { buffer: photo.buffer, mimeType: photo.mimetype, filename: photo.originalname },
+      targetLanguage: enrollment.language.code,
+      nativeLanguage: nativeLanguage.code,
+      categories,
+    });
+
+    // The database is the source of truth for what the learner already has, so duplicates are
+    // found here and not by the AI service. The earliest matching item is the one reported.
+    const existingByTerm = new Map<string, (typeof existingItems)[number]>();
+    for (const existing of existingItems) {
+      const key = normalizeTerm(existing.targetTerm);
+      if (key && !existingByTerm.has(key)) {
+        existingByTerm.set(key, existing);
+      }
+    }
+
+    const items = result.items.map((item) => {
+      const match = existingByTerm.get(normalizeTerm(item.targetTerm));
+      return {
+        ...item,
+        duplicateOf: match
+          ? {
+              id: match.id,
+              targetTerm: match.targetTerm,
+              nativeTerm: match.nativeTerm,
+              categories: match.categories.map((c) => c.category.name),
+            }
+          : null,
+      };
+    });
+
+    return { ...result, items };
+  }
+
   async findAll(userId: string, query: VocabularyItemsQueryDto) {
     await this.assertEnrollmentOwnership(userId, query.languageEnrollmentId);
     if (query.categoryId) {
@@ -153,7 +259,9 @@ export class VocabularyItemsService {
       where: {
         languageEnrollmentId: query.languageEnrollmentId,
         ...(query.partOfSpeech && { partOfSpeech: query.partOfSpeech }),
-        ...(query.difficulty && { difficulty: query.difficulty }),
+        ...(query.proficiencyBand && {
+          proficiency: proficiencyFilter(query.proficiencyBand),
+        }),
         ...(query.categoryId && { categories: { some: { categoryId: query.categoryId } } }),
         ...(query.search && {
           OR: [
@@ -173,20 +281,18 @@ export class VocabularyItemsService {
   async getCounts(userId: string, languageEnrollmentId: string) {
     await this.assertEnrollmentOwnership(userId, languageEnrollmentId);
 
-    const grouped = await this.prisma.vocabularyItem.groupBy({
-      by: ['difficulty'],
-      where: { languageEnrollmentId },
-      _count: true,
-    });
+    const countBand = (band: 'RED' | 'YELLOW' | 'GREEN') =>
+      this.prisma.vocabularyItem.count({
+        where: { languageEnrollmentId, proficiency: proficiencyFilter(band) },
+      });
 
-    const counts = { red: 0, yellow: 0, green: 0 };
-    for (const group of grouped) {
-      if (group.difficulty === Difficulty.RED) counts.red = group._count;
-      if (group.difficulty === Difficulty.YELLOW) counts.yellow = group._count;
-      if (group.difficulty === Difficulty.GREEN) counts.green = group._count;
-    }
+    const [red, yellow, green] = await Promise.all([
+      countBand('RED'),
+      countBand('YELLOW'),
+      countBand('GREEN'),
+    ]);
 
-    return { ...counts, total: counts.red + counts.yellow + counts.green };
+    return { red, yellow, green, total: red + yellow + green };
   }
 
   private toResponse<
