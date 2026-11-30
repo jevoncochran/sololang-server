@@ -112,7 +112,37 @@ describe('VocabularyItemsService.importFromPhoto', () => {
       },
       targetLanguage: 'ar',
       nativeLanguage: 'en',
-      categories: [{ id: 'cat-nature', name: 'Nature' }],
+      // "Nature" is a default category, so it travels with its description.
+      categories: [
+        {
+          id: 'cat-nature',
+          name: 'Nature',
+          description: expect.stringContaining('natural environment'),
+        },
+      ],
+    });
+  });
+
+  it('sends a default category with its description and the learner’s own category without one', async () => {
+    const { prisma, ai, service } = setup();
+    prisma.category.findMany.mockResolvedValue([
+      { id: 'cat-geo', name: 'geography' },
+      { id: 'cat-countries', name: 'Languages And Countries' },
+      { id: 'cat-sky', name: 'sky and space' },
+    ]);
+
+    await service.importFromPhoto(USER_ID, DTO, PHOTO);
+
+    const sent = ai.extractVocabulary.mock.calls[0][0].categories;
+    expect(sent[0].description).toContain('Landforms and physical features');
+    expect(sent[1].description).toContain(
+      'Political and cultural designations',
+    );
+    expect(sent[2].description).toBeUndefined();
+    // Not even an empty field: the AI service must see the category as it always did.
+    expect(JSON.parse(JSON.stringify(sent[2]))).toEqual({
+      id: 'cat-sky',
+      name: 'sky and space',
     });
   });
 
