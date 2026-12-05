@@ -1,5 +1,7 @@
-import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { PartOfSpeech, VocabularyItemSource } from '../../../generated/prisma/enums';
+import { MAX_FORMS_PER_WORD, WordFormInputDto } from './word-form-input.dto';
 
 export class BulkVocabularyItemInputDto {
   @IsString()
@@ -42,4 +44,12 @@ export class BulkVocabularyItemInputDto {
   @IsArray()
   @IsString({ each: true })
   categoryNames?: string[];
+
+  // Other forms of the word, such as its plural.
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_FORMS_PER_WORD)
+  @ValidateNested({ each: true })
+  @Type(() => WordFormInputDto)
+  forms?: WordFormInputDto[];
 }

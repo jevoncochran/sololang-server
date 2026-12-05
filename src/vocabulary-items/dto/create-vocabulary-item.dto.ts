@@ -1,4 +1,6 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEnum,
   IsNotEmpty,
@@ -6,8 +8,10 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
 import { PartOfSpeech, VocabularyItemSource } from '../../../generated/prisma/enums';
+import { MAX_FORMS_PER_WORD, WordFormInputDto } from './word-form-input.dto';
 
 export class CreateVocabularyItemDto {
   @IsUUID()
@@ -53,4 +57,12 @@ export class CreateVocabularyItemDto {
   @IsArray()
   @IsUUID('4', { each: true })
   categoryIds?: string[];
+
+  // Other forms of the word, such as its plural.
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_FORMS_PER_WORD)
+  @ValidateNested({ each: true })
+  @Type(() => WordFormInputDto)
+  forms?: WordFormInputDto[];
 }

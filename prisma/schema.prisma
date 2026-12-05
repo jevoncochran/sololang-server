@@ -174,8 +174,32 @@ model VocabularyItem {
 
   languageEnrollment LanguageEnrollment       @relation(fields: [languageEnrollmentId], references: [id], onDelete: Cascade)
   categories         VocabularyItemCategory[]
+  forms              VocabularyItemForm[]
   exercises          ExerciseVocabularyItem[]
   practiceAttempts   PracticeAttempt[]
+}
+
+// Which grammatical form of a word a VocabularyItemForm is. A new kind (a feminine form, an Arabic
+// dual, a verb form) is added here when that feature is built.
+enum VocabularyItemFormKind {
+  PLURAL
+}
+
+// A grammatical form of a vocabulary item, written in the language being learned: the plural of
+// a noun, for example. It belongs to the word and shares its proficiency; it is not a word of its
+// own. A term can list alternatives ("a / b") for a word with more than one such form.
+model VocabularyItemForm {
+  id               String                 @id @default(uuid())
+  vocabularyItemId String
+  kind             VocabularyItemFormKind
+  term             String
+  transliteration  String?
+  createdAt        DateTime               @default(now())
+
+  vocabularyItem VocabularyItem @relation(fields: [vocabularyItemId], references: [id], onDelete: Cascade)
+
+  // A word has at most one form of each kind.
+  @@unique([vocabularyItemId, kind])
 }
 
 model VocabularyItemCategory {

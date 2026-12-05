@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BulkCreateVocabularyItemsDto } from './dto/bulk-create-vocabulary-items.dto';
 import { CreateVocabularyItemDto } from './dto/create-vocabulary-item.dto';
 import { ImportFromPhotoDto } from './dto/import-from-photo.dto';
+import { WordFormInputDto } from './dto/word-form-input.dto';
 import { VocabularyItemsQueryDto } from './dto/vocabulary-items-query.dto';
 import { normalizeTerm } from './normalize-term';
 import { normalizeTermCase } from './normalize-term-case';
@@ -83,6 +84,43 @@ export class VocabularyItemsService {
     return { targetTerm, nativeTerm };
   }
 
+  // The forms of a word (its plural, ...) as they are saved. They are written in the language
+  // being learned, so they are cased like the word itself. A word has one form of each kind.
+  private prepareForms(
+    forms: WordFormInputDto[] | undefined,
+    partOfSpeech: PartOfSpeech,
+    languages: { targetLanguageCode: string },
+  ) {
+    const prepared: {
+      kind: WordFormInputDto['kind'];
+      term: string;
+      transliteration: string | null;
+    }[] = [];
+    for (const form of forms ?? []) {
+      if (prepared.some((other) => other.kind === form.kind)) {
+        throw new BadRequestException(
+          `A word can have only one ${form.kind.toLowerCase()} form.`,
+        );
+      }
+      const term = normalizeTermCase(form.term, {
+        languageCode: languages.targetLanguageCode,
+        partOfSpeech,
+      });
+      if (!term) {
+        throw new BadRequestException(
+          `The ${form.kind.toLowerCase()} form can't be empty.`,
+        );
+      }
+      prepared.push({
+        kind: form.kind,
+        term,
+        // Not case-normalized: capitals in a transliteration can be meaningful.
+        transliteration: form.transliteration?.trim() || null,
+      });
+    }
+    return prepared;
+  }
+
   private async assertCategoriesOwnership(
     userId: string,
     categoryIds: string[],
@@ -102,6 +140,7 @@ export class VocabularyItemsService {
       dto.languageEnrollmentId,
     );
     const terms = this.normalizeTerms(dto, languages);
+    const forms = this.prepareForms(dto.forms, dto.partOfSpeech, languages);
     if (dto.categoryIds?.length) {
       await this.assertCategoriesOwnership(userId, dto.categoryIds);
     }
@@ -131,9 +170,21 @@ export class VocabularyItemsService {
         });
       }
 
+      if (forms.length) {
+        await tx.vocabularyItemForm.createMany({
+          data: forms.map((form) => ({
+            vocabularyItemId: created.id,
+            ...form,
+          })),
+        });
+      }
+
       return tx.vocabularyItem.findUniqueOrThrow({
         where: { id: created.id },
-        include: { categories: { include: { category: true } } },
+        include: {
+          categories: { include: { category: true } },
+          forms: true,
+        },
       });
     });
 
@@ -190,6 +241,11 @@ export class VocabularyItemsService {
           .filter((id): id is string => !!id);
 
         const terms = this.normalizeTerms(item, languages);
+        const forms = this.prepareForms(
+          item.forms,
+          item.partOfSpeech,
+          languages,
+        );
 
         await this.prisma.$transaction(async (tx) => {
           const vocabularyItem = await tx.vocabularyItem.create({
@@ -212,6 +268,15 @@ export class VocabularyItemsService {
               data: categoryIds.map((categoryId) => ({
                 vocabularyItemId: vocabularyItem.id,
                 categoryId,
+              })),
+            });
+          }
+
+          if (forms.length) {
+            await tx.vocabularyItemForm.createMany({
+              data: forms.map((form) => ({
+                vocabularyItemId: vocabularyItem.id,
+                ...form,
               })),
             });
           }
@@ -350,10 +415,18 @@ export class VocabularyItemsService {
           OR: [
             { targetTerm: { contains: query.search, mode: 'insensitive' } },
             { nativeTerm: { contains: query.search, mode: 'insensitive' } },
+            {
+              forms: {
+                some: { term: { contains: query.search, mode: 'insensitive' } },
+              },
+            },
           ],
         }),
       },
-      include: { categories: { include: { category: true } } },
+      include: {
+        categories: { include: { category: true } },
+        forms: true,
+      },
       orderBy: { createdAt: 'desc' },
       take: query.search ? SEARCH_RESULT_LIMIT : undefined,
     });
