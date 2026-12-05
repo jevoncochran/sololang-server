@@ -14,6 +14,9 @@ import { PartOfSpeech } from '../../generated/prisma/enums';
 export interface AiCategoryRef {
   id: string;
   name: string;
+  // What belongs in the category. Only the default categories have one; the AI uses it to choose
+  // between categories that overlap.
+  description?: string;
 }
 
 export interface AiSuggestedCategory {

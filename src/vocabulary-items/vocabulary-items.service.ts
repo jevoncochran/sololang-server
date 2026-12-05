@@ -20,6 +20,7 @@ import {
 } from './photo-import';
 import { proficiencyFilter } from './proficiency';
 import { normalizeCategoryName } from '../categories/category-name';
+import { getDefaultCategoryDescription } from '../categories/default-categories';
 
 const SEARCH_RESULT_LIMIT = 10;
 // The AI service accepts at most this many categories with a request.
@@ -294,7 +295,11 @@ export class VocabularyItemsService {
       },
       targetLanguage: enrollment.language.code,
       nativeLanguage: nativeLanguage.code,
-      categories,
+      // A default category carries its description, found by name; the learner's own do not.
+      categories: categories.map((category) => ({
+        ...category,
+        description: getDefaultCategoryDescription(category.name),
+      })),
     });
 
     // The database is the source of truth for what the learner already has, so duplicates are
